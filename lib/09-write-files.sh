@@ -187,6 +187,8 @@ services:
     container_name: gosecureshare-ui-platform
     restart: unless-stopped
     environment:
+      HOSTNAME: "0.0.0.0"
+      PORT: "3000"
       NEXT_PUBLIC_API_URL: http://api_platform:8000
     depends_on:
       api_platform:
@@ -207,6 +209,8 @@ services:
     container_name: gosecureshare-ui-recipient
     restart: unless-stopped
     environment:
+      HOSTNAME: "0.0.0.0"
+      PORT: "3000"
       NEXT_PUBLIC_RECIPIENT_API_URL: http://api_recipient:8000
     depends_on:
         api_recipient:
