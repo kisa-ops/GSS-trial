@@ -763,6 +763,75 @@ done
 success "docker-compose.yml updated to ${TARGET_VERSION}."
 
 # -----------------------------------------------------------------------------
+# Migrate legacy docker-compose.yml definitions (missing ./ssl mount or HOSTNAME)
+# -----------------------------------------------------------------------------
+if command -v python3 &>/dev/null; then
+  python3 - "${COMPOSE_FILE}" <<'PYEOF'
+import sys
+from pathlib import Path
+
+compose_path = Path(sys.argv[1])
+lines = compose_path.read_text(encoding="utf-8").splitlines(keepends=True)
+
+def find_service_range(lines, svc_name):
+    start = None
+    for idx, line in enumerate(lines):
+        if line.rstrip("\r\n") == f"  {svc_name}:":
+            start = idx
+            break
+    if start is None:
+        return None
+    end = len(lines)
+    for idx in range(start + 1, len(lines)):
+        stripped = lines[idx].strip()
+        if stripped and not stripped.startswith("#") and not lines[idx].startswith("    "):
+            end = idx
+            break
+    return start, end
+
+changed = False
+
+# 1. Ensure api_platform mounts ./ssl:/opt/gosecureshare/ssl:rw
+rng = find_service_range(lines, "api_platform")
+if rng:
+    s, e = rng
+    block = "".join(lines[s:e])
+    if "./ssl:/opt/gosecureshare/ssl" not in block:
+        vol_idx = next((i for i in range(s + 1, e) if lines[i].rstrip("\r\n") == "    volumes:"), None)
+        if vol_idx is not None:
+            lines.insert(vol_idx + 1, "      - ./ssl:/opt/gosecureshare/ssl:rw\n")
+        else:
+            dep_idx = next((i for i in range(s + 1, e) if lines[i].rstrip("\r\n") == "    depends_on:"), e)
+            lines.insert(dep_idx, "    volumes:\n")
+            lines.insert(dep_idx + 1, "      - ./ssl:/opt/gosecureshare/ssl:rw\n")
+        changed = True
+
+# 2. Ensure nextjs_platform & nextjs_recipient bind to 0.0.0.0 (not container ID)
+for svc in ("nextjs_platform", "nextjs_recipient"):
+    rng = find_service_range(lines, svc)
+    if not rng:
+        continue
+    s, e = rng
+    block = "".join(lines[s:e])
+    env_idx = next((i for i in range(s + 1, e) if lines[i].rstrip("\r\n") == "    environment:"), None)
+    if env_idx is not None:
+        inserts = []
+        if "HOSTNAME:" not in block:
+            inserts.append('      HOSTNAME: "0.0.0.0"\n')
+        if "PORT:" not in block:
+            inserts.append('      PORT: "3000"\n')
+        for offset, item in enumerate(inserts):
+            lines.insert(env_idx + 1 + offset, item)
+            changed = True
+
+if changed:
+    compose_path.write_text("".join(lines), encoding="utf-8")
+    print("PATCHED")
+PYEOF
+  success "Verified docker-compose.yml service mounts and UI bind settings."
+fi
+
+# -----------------------------------------------------------------------------
 # Fetch updated DB migration scripts and run db-migrate
 # -----------------------------------------------------------------------------
 info "Updating database migration scripts for ${TARGET_VERSION}..."
